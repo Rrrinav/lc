@@ -138,11 +138,56 @@ inline auto rebuild(ast::Ast_context &ctx, std::vector<Frame> &stack, ast::Node_
 //
 // Returns `std::nullopt` when the term is already in normal form.
 //
-// The walk order is the same as `recursive_tree_walker`: normalise the function
-// side first, then beta-reduce, otherwise normalise the argument. Binders are
-// also normalised, so the result is a full normal form.
+// The walk order is normal-order: check the whole application for a beta redex
+// before descending into its children. Binders are still normalized, so the
+// result is a full normal form after recursive calls have received arguments.
+inline auto reduce_outermost(ast::Ast_context &ctx, ast::Node_id current) -> std::optional<Reduction>
+{
+    auto node = ctx.get(current);
+
+    if (auto *app = std::get_if<ast::App>(&node)) {
+        auto left_node = ctx.get(app->left);
+
+        // Check the whole application before walking into either child. A
+        // fixed-point combinator must receive its argument before its open
+        // lambda body is normalized, otherwise recursion unfolds forever.
+        if (auto *abs = std::get_if<ast::Abs>(&left_node)) {
+            std::vector<std::pair<std::string, std::string>> renames;
+            auto substituted = Substitutor{ctx, abs->param, app->right, &renames}(abs->body);
+            return Reduction{substituted, false, std::move(renames)};
+        }
+
+        if (auto *variable = std::get_if<ast::Var>(&left_node); variable && variable->name == "print") {
+            if (auto child = reduce_outermost(ctx, app->right)) {
+                return Reduction{ctx.make_app(app->left, child->term), child->printed, std::move(child->renames)};
+            }
+            return Reduction{app->right, true, {}};
+        }
+
+        if (auto child = reduce_outermost(ctx, app->left)) {
+            return Reduction{ctx.make_app(child->term, app->right), child->printed, std::move(child->renames)};
+        }
+        if (auto child = reduce_outermost(ctx, app->right)) {
+            return Reduction{ctx.make_app(app->left, child->term), child->printed, std::move(child->renames)};
+        }
+        return std::nullopt;
+    }
+
+    if (auto *abs = std::get_if<ast::Abs>(&node)) {
+        if (auto child = reduce_outermost(ctx, abs->body)) {
+            return Reduction{ctx.make_abs(abs->param, child->term), child->printed, std::move(child->renames)};
+        }
+    }
+
+    return std::nullopt;
+}
+
 inline auto reduce_one(ast::Ast_context &ctx, ast::Node_id root) -> std::optional<Reduction>
 {
+    return reduce_outermost(ctx, root);
+
+    // Legacy explicit-frame walk kept below as documentation of the original
+    // stack shape. The normal-order walker above is the active implementation.
     std::vector<Frame> stack;
     ast::Node_id current = root;
 

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Interactive notes on lambda calculus, substitution, ASTs, evaluation strategy, and the CEK machine.">
+  <title>λ / notes — lambda calculus, drawn as a machine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="site"><div class="wrap">
+  <a class="name" href="#top">λ / notes</a>
+  <nav aria-label="Primary navigation">
+    <a href="#theory">theory</a><a href="#playground">reduction</a><a href="#cek">CEK</a><a href="#reference">reference</a>
+  </nav>
+  <button class="btn" id="themeToggle" type="button" aria-label="Toggle theme">dark</button>
+</div></header>
+
+<main class="wrap" id="top">
+<section>
+  <h1>Lambda calculus, drawn as a machine</h1>
+  <p class="meta">interactive notes · substitution · abstract machines</p>
+  <p class="lede">Lambda calculus is a very small language with a surprisingly large shadow. It gives us functions, application, substitution, recursion, and a precise way to talk about evaluation. These notes make each layer visible: first the syntax, then the reduction rules, then the machines that execute them.</p>
+  <div class="callout def"><span class="t">The whole subject in one line</span><p><code>(λx. M) N → M[x := N]</code>. Find a function applied to an argument, replace the bound parameter with that argument, and be careful not to capture a free name.</p></div>
+</section>
+
+<section id="theory">
+  <h2>What lambda calculus is</h2>
+  <p>Lambda calculus is a formal system for describing computation using only three pieces of syntax. There are no built-in numbers, booleans, loops, objects, or types in the untyped core. Those things can be represented as functions.</p>
+  <h3>The three constructors</h3>
+  <table class="syntax-table"><thead><tr><th>form</th><th>name</th><th>meaning</th></tr></thead><tbody>
+    <tr><td><code>x</code></td><td>variable</td><td>a name, either free or bound</td></tr>
+    <tr><td><code>λx. M</code></td><td>abstraction</td><td>a function taking one argument</td></tr>
+    <tr><td><code>M N</code></td><td>application</td><td>call <code>M</code> with <code>N</code></td></tr>
+  </tbody></table>
+  <p>Application associates to the left, so <code>f x y</code> means <code>(f x) y</code>. The body of a lambda extends as far right as possible, so <code>λx. x y</code> means <code>λx. (x y)</code>. Parentheses are the punctuation that changes the tree.</p>
+  <pre><code>term ::= variable
+       | λ variable . term
+       | term term
+       | ( term )</code></pre>
+
+  <h3>Bound names and free names</h3>
+  <p>In <code>λx. x y</code>, the first <code>x</code> is bound: it belongs to the enclosing lambda. The <code>y</code> is free: nothing in the term gives it a value. A variable occurrence is bound by the nearest surrounding lambda with the same name.</p>
+  <table><thead><tr><th>term</th><th>free variables</th><th>why</th></tr></thead><tbody>
+    <tr><td><code>x</code></td><td><code>{x}</code></td><td>nothing binds it</td></tr>
+    <tr><td><code>λx. x</code></td><td><code>∅</code></td><td>the lambda binds its occurrence</td></tr>
+    <tr><td><code>λx. x y</code></td><td><code>{y}</code></td><td><code>x</code> is bound, <code>y</code> is not</td></tr>
+    <tr><td><code>(λx. x) y</code></td><td><code>{y}</code></td><td>the outer argument is free</td></tr>
+  </tbody></table>
+  <div class="callout"><span class="t">Names are labels, not identities</span><p><code>λx. x</code> and <code>λz. z</code> behave the same. The parameter spelling is irrelevant as long as its binding structure is preserved. This harmless renaming is <em>α-conversion</em>.</p></div>
+
+  <h2>Reduction: how a term computes</h2>
+  <p>A β-redex is an application whose function side is a lambda. The β-rule is the computational heart of the calculus:</p>
+  <div class="math"><span class="m">(λx. M) N&nbsp;&nbsp;→<sub>β</sub>&nbsp;&nbsp;M[x := N]</span></div>
+  <p>Substitution is structural. For a variable, replace only the matching name. For an application, substitute in both children. For an abstraction, stop if its binder is the parameter being replaced, because that inner lambda shadows it.</p>
+  <pre><code>(λx. x) a             → a
+(λx. λy. x) a        → λy. a
+(λx. x x) (λx. x x)  → (λx. x x) (λx. x x)</code></pre>
+  <p>The last term is the Ω-combinator. It reduces forever: every step recreates the same redex. A language implementation needs a strategy and, often, a step limit if it wants to report divergence rather than run forever.</p>
+
+  <h3>Capture avoidance</h3>
+  <p>Naive textual replacement is wrong when a free variable in the argument would fall under a binder in the body. Consider:</p>
+  <div class="math"><span class="m">(λx. λy. x y) y</span></div>
+  <p>Replacing <code>x</code> with the free outer <code>y</code> would produce <code>λy. y y</code>. The inserted <code>y</code> has accidentally become bound. First rename the inner binder, then substitute:</p>
+  <pre><code>(λx. λy. x y) y
+→α (λx. λy'. x y') y
+→β λy'. y y'</code></pre>
+  <div class="callout warn"><span class="t">The safety test</span><p>When substituting <code>N</code> for <code>x</code> under <code>λy</code>, rename <code>y</code> if <code>y</code> is free in <code>N</code> and <code>x</code> occurs free in the body. That is the exact point where capture could occur.</p></div>
+
+  <h3>α, β, and η</h3>
+  <table><thead><tr><th>rule</th><th>example</th><th>role</th></tr></thead><tbody>
+    <tr><td>α-conversion</td><td><code>λx. x ≡α λz. z</code></td><td>renames a binder without changing behavior</td></tr>
+    <tr><td>β-reduction</td><td><code>(λx. M) N → M[x := N]</code></td><td>performs a function call</td></tr>
+    <tr><td>η-reduction</td><td><code>λx. f x →η f</code></td><td>removes an unnecessary wrapper</td></tr>
+  </tbody></table>
+  <p>Different reduction paths can still converge to the same normal form. The Church–Rosser theorem says that if a term has a normal form, every terminating reduction path can be joined at an equivalent result. Strategy changes the route and the amount of work; it does not change the mathematical result when evaluation terminates.</p>
+
+  <h2>Data made out of functions</h2>
+  <p>Because functions are the only values, data is encoded by choosing how a function uses its arguments. These are the Church encodings used by the examples in this repository.</p>
+  <h3>Booleans and choice</h3>
+  <pre><code>true  = λa. λb. a
+false = λa. λb. b
+if    = λp. λt. λf. p t f
+
+if true then_branch else_branch
+→ true then_branch else_branch
+→ then_branch</code></pre>
+  <p>A boolean is a selector: it chooses its first or second argument. Notice that <code>if</code> is not special syntax here. It is just a function receiving a predicate and two branches.</p>
+  <h3>Church numerals</h3>
+  <pre><code>zero  = λf. λx. x
+one   = λf. λx. f x
+two   = λf. λx. f (f x)
+three = λf. λx. f (f (f x))
+
+two successor seed → successor (successor seed)</code></pre>
+  <p>A numeral <code>n</code> applies an operation <code>f</code> exactly <code>n</code> times to a starting value <code>x</code>. Addition composes iterations; multiplication nests them; predecessor uses a pair-like accumulator to remember the previous value.</p>
+
+  <h2>Evaluation strategies</h2>
+  <p>A term is syntax. An evaluator decides which redex to inspect next and whether arguments are evaluated before they are substituted. The C++ project has three backends; the first two rewrite ASTs, while CEK evaluates with runtime structures.</p>
+  <table><thead><tr><th>evaluator</th><th>what it keeps</th><th>useful for</th></tr></thead><tbody>
+    <tr><td>recursive</td><td>C++ call stack + AST substitution</td><td>closest to the definition of β-reduction</td></tr>
+    <tr><td>stack</td><td>explicit frames + AST substitution</td><td>whole-term traces without recursive control flow</td></tr>
+    <tr><td>CEK</td><td>control, environment, continuation</td><td>closures, lazy thunks, and abstract-machine reasoning</td></tr>
+  </tbody></table>
+  <p>This project uses normal order for the substitution evaluators: expose the outer function first, apply it, and only then normalize the resulting body. That is why a fixed-point recursion example can reach its base case instead of normalizing an open recursive function forever.</p>
+</section>
+
+<section id="playground">
+  <h2>Try a reduction</h2>
+  <p>Enter a term, choose a backend, and step through the same normal-order story. The tree is the term’s abstract syntax tree (AST): application nodes have a function child and an argument child; abstraction nodes have a body child.</p>
+  <div class="workbench">
+    <div class="workbench-editor">
+      <label class="field-label" for="sourceInput">source term <kbd>⌘ ↵</kbd></label>
+      <textarea id="sourceInput" spellcheck="false" aria-label="Lambda calculus source term">(\x.\y. x y) y</textarea>
+      <div class="field-row"><label for="presetSelect">example</label><select id="presetSelect"><option value="alpha">capture avoidance</option><option value="identity">identity</option><option value="church">Church numeral two</option><option value="boolean">boolean choice</option><option value="lazy">lazy argument</option></select></div>
+      <div id="parseStatus" class="parse-status"><span class="status-dot"></span> ready</div>
+      <div class="button-row"><button class="btn primary" id="runButton">run to normal form</button><button class="btn" id="stepButton">next step</button><button class="btn" id="resetButton" aria-label="Reset playground">reset</button></div>
+      <div class="field-label evaluator-label"><span>backend</span><span id="stepCount">0 steps</span></div>
+      <div class="segmented" role="tablist"><button data-evaluator="recursive" role="tab">recursive</button><button data-evaluator="stack" role="tab">stack</button><button class="active" data-evaluator="cek" role="tab">CEK</button></div>
+      <p class="small">The browser visualizer mirrors the repository algorithms. It is deliberately transparent: inspect the term, the active redex, and the exact step message.</p>
+    </div>
+    <figure class="workbench-figure">
+      <div class="figure-head"><span>AST / current state</span><span><span id="visualLabel">CEK reduction</span> <span class="zoom-controls"><button id="zoomOut" type="button" aria-label="Zoom out">−</button><button id="zoomReset" type="button" aria-label="Reset zoom">100%</button><button id="zoomIn" type="button" aria-label="Zoom in">+</button></span></span></div>
+      <div class="term-readout"><span class="small">current term</span><div id="currentTerm" class="current-term">(λx.λy. x y) y</div><div id="currentExplanation" class="small">The outer application is ready to fire.</div></div>
+      <div id="astCanvas" class="canvas ast-canvas" aria-live="polite"></div>
+      <div class="trace-head"><span>trace</span><span class="small">click a step</span></div><div id="traceList" class="trace-list"></div>
+    </figure>
+  </div>
+</section>
+
+<section id="algorithms">
+  <h2>How the three algorithms move</h2>
+  <p>The output can agree even when the internal work is different. The recursive walker uses the host language’s call stack; the explicit stack stores pending parents as data; CEK turns runtime state into three registers.</p>
+  <h3>Recursive tree walker</h3>
+  <p>For an application, the recursive evaluator first exposes the function to weak-head normal form. If it finds <code>λx. body</code>, it substitutes the argument into the body and evaluates the result. When the function is neutral, it normalizes the argument and rebuilds the application.</p>
+  <pre><code>eval(term):
+  variable       → term
+  abstraction    → λx. eval(body)
+  application    →
+    fn = whnf(left)
+    if fn = λx. body: eval(body[x := right])
+    otherwise: rebuild(fn, eval(right))</code></pre>
+  <h3>Explicit stack reducer</h3>
+  <p>The stack backend makes the same pending work visible. A frame is a reminder such as “I was evaluating the left child of an application; remember the right child.” Once the focused child is done, the reducer pops the frame and rebuilds its parent. This is why it can print a complete term after every reduction without relying on the C++ call stack.</p>
+  <pre><code>focus:       (M N)
++pending:     [application-left, N]
++focus:       M
++...
++return:      rebuild(parent, result)</code></pre>
+  <h3>CEK in four plain ideas</h3>
+  <ol>
+    <li><strong>Control</strong> is the AST node currently being examined.</li>
+    <li><strong>Environment</strong> maps names to delayed arguments, called thunks.</li>
+    <li><strong>Closure</strong> is a lambda plus the environment where it was created.</li>
+    <li><strong>Continuation</strong> is the unfinished work: what the machine should do after the current control returns.</li>
+  </ol>
+  <p>That is the whole CEK idea. When the machine sees a variable, it looks it up in the environment. When it sees a lambda, it makes a closure instead of entering the body. When it sees an application, it evaluates the function and puts an APPLY frame on the continuation. If the function returns a closure, the argument is installed as a thunk and the closure body becomes the new control.</p>
+  <div class="math"><span class="m">⟨ C, E, K ⟩</span><span class="tag">one machine state</span></div>
+  <p>Read the triple as: “evaluate control <code>C</code> in environment <code>E</code>, with continuation <code>K</code> waiting.” A CEK machine is useful because it separates source syntax from runtime state. Substitution rewrites a term; CEK keeps the original body and records the binding in <code>E</code>.</p>
+</section>
+
+<section id="cek">
+  <h2>CEK, one transition at a time</h2>
+  <p>Start with the smallest interesting program: <code>(λx. x) y</code>. The machine does not immediately replace text. It travels through these states:</p>
+  <table><thead><tr><th>step</th><th>control</th><th>environment</th><th>continuation</th><th>what happened</th></tr></thead><tbody>
+    <tr><td>0</td><td><code>(λx.x) y</code></td><td><code>∅</code></td><td><code>halt</code></td><td>begin at the application</td></tr>
+    <tr><td>1</td><td><code>λx.x</code></td><td><code>∅</code></td><td><code>APPLY(y)</code></td><td>save the argument as pending work</td></tr>
+    <tr><td>2</td><td><code>x</code></td><td><code>x ↦ thunk(y)</code></td><td><code>halt</code></td><td>enter the closure body without evaluating <code>y</code></td></tr>
+    <tr><td>3</td><td><code>y</code></td><td><code>∅</code></td><td><code>halt</code></td><td>look up <code>x</code>, then jump to its thunk</td></tr>
+  </tbody></table>
+  <p>In step 2, the environment entry is not “<code>x = y</code>” as an already-computed value. It is “<code>x</code> points to the expression <code>y</code>, together with the environment where that expression should be evaluated.” That pair is a thunk. Call-by-name delays it until the body actually asks for <code>x</code>.</p>
+  <div class="callout"><span class="t">Why closures need environments</span><p>Evaluate <code>(λx. λy. x) a</code>. The result is a closure for <code>λy. x</code> that remembers <code>x ↦ a</code>. Later, applying that closure to <code>b</code> still returns <code>a</code>, because the captured environment travels with the function.</p></div>
+  <figure>
+    <div class="canvas machine-canvas">
+      <div class="machine-input"><label for="cekInput">control term</label><textarea id="cekInput" spellcheck="false">(\x. x) y</textarea><div class="button-row"><button class="btn primary" id="cekStep">advance one transition</button><button class="btn" id="cekRun">run to value</button><button class="btn" id="cekReset">reset</button></div><div class="machine-note"><span class="small">machine note</span><strong id="cekNote">Press advance to take the first transition.</strong></div></div>
+      <div class="machine-state"><div class="register"><div class="register-label"><b>C</b> control <span id="cekStatus">paused</span></div><div id="cekControl" class="register-value">(λx. x) y</div></div><div class="register"><div class="register-label"><b>E</b> environment <span id="cekEnvCount">∅</span></div><div id="cekEnv" class="register-list"><div class="empty-register">no bindings yet</div></div></div><div class="register"><div class="register-label"><b>K</b> continuation <span id="cekKontCount">0 frames</span></div><div id="cekKont" class="register-list"><div class="empty-register">halt</div></div></div><div id="cekTransition" class="machine-transition"><span>→</span> waiting for a transition</div></div>
+    </div>
+    <figcaption><span class="fig-n">Fig. 1.</span> Advance slowly, then change the term to <code>(λx. λy. x) a</code> and watch the closure retain its environment.</figcaption>
+  </figure>
+  <figure>
+    <div class="canvas debugger-canvas">
+      <div class="debugger-bar"><span>CEK / code view</span><span id="debuggerPhase">paused</span></div>
+      <div class="debugger-grid">
+        <div class="debugger-source">
+          <div class="debug-label">machine step</div>
+          <pre class="debug-code"><code><span id="debugLine1" class="debug-line">1  read control</span>
+<span id="debugLine2" class="debug-line">2  if variable: look up in E</span>
+<span id="debugLine3" class="debug-line">3  if lambda: make closure</span>
+<span id="debugLine4" class="debug-line">4  if application: push APPLY</span>
+<span id="debugLine5" class="debug-line">5  return value to K</span></code></pre>
+          <div class="debug-explanation"><span class="debug-label">why this step happens</span><strong id="debuggerExplanation">Press “advance one transition” to start.</strong></div>
+        </div>
+        <div class="debugger-registers">
+          <div class="debug-register"><div class="debug-register-title"><b>C</b> control</div><div id="debuggerControl" class="debug-register-value">(λx. x) y</div></div>
+          <div class="debug-register"><div class="debug-register-title"><b>E</b> environment / name → thunk</div><div id="debuggerEnv" class="debug-register-list">∅</div></div>
+          <div class="debug-register"><div class="debug-register-title"><b>K</b> visual stack</div><div id="debuggerStack" class="debug-register-list">halt</div></div>
+        </div>
+      </div>
+      <div class="debugger-footer"><span id="debuggerTransition">waiting for a transition</span><button class="btn" id="debuggerStep">advance code view</button></div>
+    </div>
+    <figcaption><span class="fig-n">Fig. 2.</span> This is the same machine state shown from the code point of view. The highlighted line tells you why the next register change occurs.</figcaption>
+  </figure>
+  <p class="small">The native C++ implementation adds a readback phase after the machine reaches a value. Readback turns closures and neutral applications back into a printable AST, choosing fresh binder names when necessary.</p>
+</section>
+
+<section id="reference">
+  <h2>Reference: useful encodings</h2>
+  <h3>Identity, constant, composition</h3>
+  <table><thead><tr><th>name</th><th>definition</th><th>behavior</th></tr></thead><tbody>
+    <tr><td>identity</td><td><code>I = λx. x</code></td><td>returns its argument</td></tr>
+    <tr><td>constant</td><td><code>K = λx. λy. x</code></td><td>returns the first argument</td></tr>
+    <tr><td>compose</td><td><code>B = λf. λg. λx. f (g x)</code></td><td>runs <code>g</code>, then <code>f</code></td></tr>
+    <tr><td>self-apply</td><td><code>ω = λx. x x</code></td><td>applies a term to itself</td></tr>
+  </tbody></table>
+  <h3>Fixed points and recursion</h3>
+  <p>A fixed-point combinator produces a value <code>Y F</code> such that <code>Y F → F (Y F)</code>. The recursive function <code>F</code> receives a reference to itself as its first argument. Recursion is not a primitive operation; it is a consequence of higher-order functions and self-application.</p>
+  <pre><code>Y = λf. (λx. f (x x)) (λx. f (x x))
+
+countdown = λrec. λn.
+  is_zero n zero (rec (pred n))
+
+count = Y countdown</code></pre>
+  <p>Normal order matters here. If the evaluator insists on fully normalizing the open recursive function before applying it to <code>n</code>, it unfolds forever. If it applies the function first, the concrete numeral can drive the conditional toward its base case. The repository’s recursion example is deliberately bounded and smoke-tested across all three evaluators.</p>
+  <h3>Worked example: factorial</h3>
+  <p>Factorial combines every idea in this guide: Church numerals, a zero test, predecessor, multiplication, conditionals, and a fixed point. The recursive body says: factorial of zero is one; otherwise multiply <code>n</code> by factorial of <code>pred n</code>.</p>
+  <pre><code>fact_body = λrec. λn.
+  if (is_zero n)
+     one
+     (mul n (rec (pred n)))
+
+fact = Y fact_body
+fact two → two → λf. λx. f (f x)</code></pre>
+  <div class="callout"><span class="t">Run it in the native interpreter</span><p>The checked-in version is <a href="../examples/09_factorial.lc"><code>examples/09_factorial.lc</code></a>. It returns the Church numeral two through recursive, stack, and CEK evaluation.</p></div>
+  <h3>Practical limits</h3>
+  <ul><li>Untyped terms can diverge; not every program has a normal form.</li><li>Substitution can duplicate large arguments, so a correct evaluator can still be expensive.</li><li>α-renaming is bookkeeping, not computation, but it is essential for correctness.</li><li>CEK avoids repeated textual rewriting, but environments and readback still have runtime costs.</li></ul>
+  <div class="callout proof"><span class="t">A good mental model</span><p>ASTs describe what a term is. Reduction describes what a term does. An evaluator is a policy for choosing the next redex. An abstract machine is a data structure that makes that policy executable.</p></div>
+</section>
+
+<section id="compare">
+  <h2>Compare the evaluators</h2>
+  <p>Run the current playground term through all three visual backends. The normal form should agree; the route, trace shape, and treatment of closures are the interesting differences.</p>
+  <div class="compare-box"><div><span class="small">current playground term</span><div id="compareSource" class="compare-source">(λx.λy. x y) y</div></div><button class="btn primary" id="compareButton">run all evaluators</button></div>
+  <div id="compareRows" class="compare-rows"></div>
+</section>
+</main>
+
+<footer><div class="wrap">λ / notes · html, css, javascript and a small C++ interpreter · <a href="#top">top</a></div></footer>
+<script src="app.js"></script>
+</body>
+</html>

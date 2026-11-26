@@ -18,6 +18,7 @@
 // to `\y'.y y'`, alpha-renaming the inner `y` so the outer `y` is not captured.
 
 #include "ast.hpp"
+#include "cek_evaluator.hpp"
 #include "environment.hpp"
 #include "evaluator.hpp"
 #include "explicit_stack_reducer.hpp"
@@ -108,7 +109,7 @@ public:
 
             char c = _code[_index];
 
-            // Parsing for '󰘧' (U+03BB := 0xCE 0xBB; 0b11001110 0b10111011).
+            // Parsing for 'λ' (U+03BB := 0xCE 0xBB; 0b11001110 0b10111011).
             if (static_cast<unsigned char>(c) == 0xCE && _index + 1 < _code.size() && static_cast<unsigned char>(_code[_index + 1]) == 0xBB) {
                 advance();
                 advance();
@@ -416,7 +417,7 @@ private:
 // Examples:
 //
 //     lc file.lc
-//         engine = recursive, trace = false
+//         engine = cek, trace = false
 //
 //     lc file.lc --evaluator stack
 //         engine = stack, trace = false
@@ -428,12 +429,12 @@ private:
 //         error: tracing is only supported by the stack evaluator
 struct Options
 {
-    enum class Engine { recursive, stack };
+    enum class Engine { recursive, stack, cek };
 
     bool trace{};
     bool help{};
     bool engine_explicit{};
-    Engine engine{Engine::recursive};
+    Engine engine{Engine::cek};
     std::optional<std::string> file;
 };
 
@@ -443,7 +444,7 @@ auto print_usage(char *prog) -> void
     std::println("Usage: {} [options] [file]", prog);
     std::println();
     std::println("Options:");
-    std::println("  -e, --evaluator <name>  recursive (default) or stack");
+    std::println("  -e, --evaluator <name>  cek (default), recursive, or stack");
     std::println("  -t, --trace             show whole-term reduction steps (stack evaluator)");
     std::println("  -h, --help              show this help");
 }
@@ -473,6 +474,8 @@ auto parse_options(int argc, char *argv[]) -> Options
                 options.engine = Options::Engine::recursive;
             } else if (value == "stack") {
                 options.engine = Options::Engine::stack;
+            } else if (value == "cek") {
+                options.engine = Options::Engine::cek;
             } else {
                 throw std::invalid_argument(std::format("unknown evaluator: {}", value));
             }
@@ -489,7 +492,7 @@ auto parse_options(int argc, char *argv[]) -> Options
     // If the user did not explicitly choose an engine, tracing selects the
     // stack engine automatically.
     if (options.trace) {
-        if (options.engine_explicit && options.engine == Options::Engine::recursive) {
+        if (options.engine_explicit && options.engine != Options::Engine::stack) {
             throw std::invalid_argument("--trace is only supported by the stack evaluator");
         }
         options.engine = Options::Engine::stack;
@@ -517,8 +520,9 @@ auto greet_message() -> std::string_view
 // The selected strategy is a compile-time choice:
 //
 //   - trace mode always uses `explicit_stack_reducer`;
-//   - otherwise `--evaluator stack` selects the stack machine;
-//   - the default is the original `recursive_tree_walker`.
+//   - `--evaluator stack` selects the stack machine;
+//   - `--evaluator cek` selects the CEK machine;
+//   - the default is the call-by-name `cek_machine`.
 //
 // `trace_execution` prints the result as its last trace line, so we do not print
 // the result a second time in trace mode.
@@ -531,6 +535,9 @@ auto evaluate_and_print(lc::ast::Ast_context &ctx, lc::ast::Node_id ast, const O
 
     if (options.engine == Options::Engine::stack) {
         auto result = lc::Evaluator<lc::explicit_stack_reducer>{ctx}(ast);
+        print_ast(ctx, result);
+    } else if (options.engine == Options::Engine::cek) {
+        auto result = lc::Evaluator<lc::cek_machine>{ctx}(ast);
         print_ast(ctx, result);
     } else {
         auto result = lc::Evaluator<lc::recursive_tree_walker>{ctx}(ast);

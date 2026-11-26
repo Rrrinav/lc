@@ -1,0 +1,4 @@
+# The CEK machine is lazy: `print` sees the substituted argument.
+# The substitution-based backends may fire this `print` earlier, while
+# normalising under the binder, so they print `x` or the whole term instead.
+(\x. print x) y

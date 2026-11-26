@@ -1,0 +1,23 @@
+# A terminating fixed-point recursion example.
+#
+# The recursive function counts down to zero. It is deliberately small enough
+# to normalize completely under all three evaluators, while still exercising
+# the recursive call in the non-zero branch.
+
+true  = \a.\b.a;
+false = \a.\b.b;
+
+zero = \f.\x.x;
+one  = \f.\x.f x;
+two  = \f.\x.f (f x);
+
+pred    = \n.\f.\x. n (\g.\h. h (g f)) (\u.x) (\u.u);
+is_zero = \n. n (\ignored. false) true;
+
+Y = \f. (\x. f (x x)) (\x. f (x x));
+
+# countdown recurses on n until is_zero n selects zero.
+countdown = \rec.\n. is_zero n zero (rec (pred n));
+count = Y countdown;
+
+count two

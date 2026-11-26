@@ -8,10 +8,10 @@
 //   - A variable is already a value.
 //   - An abstraction evaluates its body under the binder, so the result is a
 //     full normal form, not just a weak-head normal form.
-//   - An application evaluates the function side first. If that side is a
-//     lambda, the evaluator substitutes the (unevaluated) argument into the body
-//     and evaluates the result. This is call-by-name: the argument is only
-//     evaluated if it is actually used.
+//   - An application exposes the function side to weak-head normal form. If it
+//     becomes a lambda, the evaluator substitutes the (unevaluated) argument
+//     into the body and evaluates the result. This is normal-order/call-by-name:
+//     the argument is only evaluated if it is actually used.
 //
 // Example:
 //
@@ -55,6 +55,48 @@ struct recursive_tree_walker
     }
 
 private:
+    // Reduce only far enough to expose the head constructor of a term. This
+    // is the call-by-name/normal-order part of the evaluator: a recursive
+    // function must be applied before its still-open lambda body is normalized.
+    // The old implementation fully normalized the function position first,
+    // which unfolds a fixed-point combinator forever and can overflow the C++
+    // call stack before the recursive function receives its argument.
+    auto eval_whnf(ast::Ast_context &ctx, ast::Node_id ast) const -> ast::Node_id
+    {
+        auto current = ast;
+
+        while (true) {
+            auto node = ctx.get(current);
+
+            if (std::holds_alternative<ast::Var>(node) || std::holds_alternative<ast::Abs>(node)) {
+                return current;
+            }
+
+            if (auto *app = std::get_if<ast::App>(&node)) {
+                auto left = eval_whnf(ctx, app->left);
+                auto left_node = ctx.get(left);
+
+                if (auto *abs = std::get_if<ast::Abs>(&left_node)) {
+                    current = Substitutor{ctx, abs->param, app->right}(abs->body);
+                    continue;
+                }
+
+                if (auto *variable = std::get_if<ast::Var>(&left_node); variable && variable->name == "print") {
+                    auto argument = eval(ctx, app->right);
+                    print_ast(ctx, argument);
+                    return argument;
+                }
+
+                // A neutral head is already in weak-head normal form. Keep
+                // its argument delayed; the full evaluator will normalize it
+                // later if the surrounding context needs a normal form.
+                return ctx.make_app(left, app->right);
+            }
+
+            return current;
+        }
+    }
+
     // Dispatch on the kind of node and call the matching `eval` overload.
     auto eval(ast::Ast_context &ctx, ast::Node_id ast) const -> ast::Node_id
     {
@@ -87,7 +129,7 @@ private:
     // Application: evaluate the function side first, then decide what to do.
     auto eval(ast::Ast_context &ctx, ast::Node_id, const ast::App &app) const -> ast::Node_id
     {
-        auto fn = eval(ctx, app.left);
+        auto fn = eval_whnf(ctx, app.left);
 
         // Copy the function node: the substitution below can append to the
         // arena and reallocate its storage, which would dangle a reference.

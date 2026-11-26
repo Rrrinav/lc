@@ -7,18 +7,23 @@
 //
 //     Evaluator<recursive_tree_walker>       // original recursive evaluator
 //     Evaluator<explicit_stack_reducer>      // explicit-stack machine
+//     Evaluator<cek_machine>                 // call-by-name CEK machine
 //
-// Both strategies receive the same `Ast_context` and `Node_id`, so they produce
-// the same normal form:
+// Every strategy receives the same `Ast_context` and `Node_id`, so they produce
+// the same normal form (up to alpha-renaming):
 //
 //     (\x.\y. x y) y   ->   \y'.y y'
 //
 // The difference is how they get there:
 //
+//   - `cek_machine` is the default CLI evaluator and keeps control, environment,
+//     and continuation state explicit.
 //   - `recursive_tree_walker` uses the C++ call stack and does not expose
 //     intermediate terms.
 //   - `explicit_stack_reducer` uses a frame stack and can print every complete
 //     term after each reduction through `trace_execution`.
+//   - `cek_machine` evaluates to a value with an environment and a continuation
+//     stack instead of substituting terms. It does not support tracing.
 
 #include "ast.hpp"
 

@@ -36,11 +36,13 @@ ROOT = Path(__file__).resolve().parent
 # All C++ source lives under src/. main.cpp includes the evaluator headers.
 SOURCE = ROOT / "src" / "main.cpp"
 TESTS = ROOT / "tests"
+EXAMPLES = ROOT / "examples"
 DEFAULT_BIN_DIR = ROOT / "bin"
 BINARY_NAME = "lc"
 BUILD_FLAGS = ("-Wall", "-Wextra", "-Wpedantic")
 TEST_TIMEOUT_SECONDS = 10
 INPUT_SUFFIXES = (".lc", ".in", ".args")
+EVALUATORS = ("recursive", "stack", "cek")
 
 
 @dataclass(frozen=True)
@@ -194,6 +196,48 @@ def check_case(binary: Path, case: Test_case) -> list[str]:
     return problems
 
 
+def check_examples(binary: Path) -> list[str]:
+    """Run every checked-in example through every evaluator.
+
+    Examples are intentionally smoke-tested rather than given brittle exact
+    output snapshots. The important contract is that a teaching example
+    terminates successfully and all evaluator backends agree on its result.
+    """
+    problems: list[str] = []
+    for source in sorted(EXAMPLES.glob("*.lc")):
+        results: dict[str, subprocess.CompletedProcess[str]] = {}
+        for evaluator in EVALUATORS:
+            try:
+                results[evaluator] = run_process(
+                    binary,
+                    [str(source.resolve()), "--evaluator", evaluator],
+                )
+            except subprocess.TimeoutExpired:
+                problems.append(f"{source.name} ({evaluator}) timed out after {TEST_TIMEOUT_SECONDS}s")
+                continue
+
+            result = results[evaluator]
+            if result.returncode != 0:
+                problems.append(
+                    f"{source.name} ({evaluator}) exited with {result.returncode}: "
+                    f"{result.stderr.strip() or 'no stderr'}"
+                )
+
+        successful = [
+            result.stdout for result in results.values()
+            if result.returncode == 0
+        ]
+        if successful and any(output != successful[0] for output in successful[1:]):
+            rendered = ", ".join(
+                f"{name}={result.stdout!r}"
+                for name, result in results.items()
+                if result.returncode == 0
+            )
+            problems.append(f"{source.name} evaluators disagree: {rendered}")
+
+    return problems
+
+
 def parse_arguments(arguments: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Build the interpreter and run its tests.")
@@ -260,6 +304,17 @@ def main(arguments: list[str]) -> int:
         else:
             passed += 1
             print(f"[pass] {name}")
+
+    if not options.filter:
+        example_problems = check_examples(binary)
+        if example_problems:
+            failed += len(example_problems)
+            for problem in example_problems:
+                print(f"[fail] example smoke: {problem}")
+        else:
+            example_count = len(list(EXAMPLES.glob("*.lc")))
+            passed += example_count
+            print(f"[pass] {example_count} examples × {len(EVALUATORS)} evaluators")
 
     print(f"\n{passed} passed, {failed} failed")
     return 1 if failed else 0
